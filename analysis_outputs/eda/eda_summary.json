@@ -1,0 +1,15 @@
+{
+  "num_nodes": 25120,
+  "num_labeled_nodes": 17093,
+  "num_classes": 70,
+  "num_edges_undirected_index": 182280,
+  "text_length_mean": 141.2628582802548,
+  "text_length_p95": 277.0,
+  "degree_mean": 7.256369426751593,
+  "degree_p95": 21.0,
+  "pseudo_label_accuracy_on_labeled_nodes": 0.213596208974434,
+  "pseudo_confidence_mean": 0.8219237306552708,
+  "task_accuracy_delta_mean": -0.00519644225442736,
+  "task_accuracy_delta_positive_count": 38,
+  "task_accuracy_delta_negative_count": 27
+}

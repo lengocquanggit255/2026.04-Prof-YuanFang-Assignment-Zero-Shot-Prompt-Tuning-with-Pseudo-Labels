@@ -94,6 +94,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--random-seed", type=int, default=2026)
     parser.add_argument("--device", type=str, default="auto", choices=["auto", "cpu", "cuda"])
     parser.add_argument("--num-threads", type=int, default=0)
+    parser.add_argument("--early-stopping-patience", type=int, default=0)
     parser.add_argument("--max-tasks-per-seed", type=int, default=None)
     parser.add_argument("--run-hparam-trial", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--hparam-trial-lrs", type=float, nargs="+", default=[0.001, 0.01])
@@ -140,6 +141,7 @@ def make_g2p2_args(args: argparse.Namespace, prompt_lr: float | None = None) -> 
         k_qry=50,
         n_way=5,
         context_length=args.context_length,
+        early_stopping_patience=getattr(args, "early_stopping_patience", 0),
         coop_n_ctx=args.coop_n_ctx,
         prompt_lr=args.prompt_lr if prompt_lr is None else prompt_lr,
         position="end",
@@ -382,12 +384,15 @@ def run_single_task(
     seed: int,
     task_id: int,
     task_class_ids: list[int],
+    val_idx: list[int] | None,
     test_idx: list[int],
     device: torch.device,
     epochs: int,
     prompt_lr: float,
     record_curve: bool,
     figures_dir: Path,
+    curve_name: str | None = None,
+    early_stopping_patience: int = 0,
 ) -> dict[str, Any]:
     task_classnames = [classnames[class_id] for class_id in task_class_ids]
     rng = np.random.default_rng(args.random_seed + seed * 1000 + task_id)
@@ -426,30 +431,87 @@ def run_single_task(
         coop_module.TextEncoder,
     )
 
+    val_labels_local = labels_to_local(val_idx, true_labels, task_classnames) if val_idx else None
+    test_labels_local = labels_to_local(test_idx, true_labels, task_classnames)
+
+    def eval_indices(indices: list[int] | None, labels_local: np.ndarray | None) -> tuple[float, float]:
+        if not indices or labels_local is None:
+            return float("nan"), float("nan")
+        with torch.no_grad():
+            logits = tuner(node_embeddings[indices])
+        return evaluate_logits(logits, labels_local, len(task_class_ids))
+
     curves: list[dict[str, float]] = []
     final_loss = float("nan")
     final_pseudo_acc = float("nan")
+    epochs_ran = 0
+    best_epoch = 0
+    best_val_accuracy = float("-inf")
+    best_state: dict[str, torch.Tensor] | None = None
+    epochs_without_improvement = 0
     if support_ids:
         support_tensor = torch.tensor(support_ids, dtype=torch.long, device=device)
         label_tensor = torch.tensor(support_labels, dtype=torch.long, device=device)
         support_features = node_embeddings[support_tensor]
         for epoch in range(1, epochs + 1):
+            epochs_ran = epoch
             loss, pseudo_acc = tuner.train_step(support_features, label_tensor)
             final_loss = loss
             final_pseudo_acc = pseudo_acc
+            val_acc, val_f1 = (
+                eval_indices(val_idx, val_labels_local)
+                if (record_curve or early_stopping_patience > 0)
+                else (float("nan"), float("nan"))
+            )
             if record_curve:
-                curves.append({"epoch": float(epoch), "loss": loss, "pseudo_train_acc": pseudo_acc})
+                curves.append(
+                    {
+                        "epoch": float(epoch),
+                        "loss": loss,
+                        "pseudo_train_acc": pseudo_acc,
+                        "val_accuracy": val_acc,
+                        "val_macro_f1": val_f1,
+                    }
+                )
+            if early_stopping_patience > 0 and np.isfinite(val_acc):
+                if val_acc > best_val_accuracy:
+                    best_val_accuracy = val_acc
+                    best_epoch = epoch
+                    best_state = {
+                        name: tensor.detach().clone()
+                        for name, tensor in tuner.prompt_learner.state_dict().items()
+                    }
+                    epochs_without_improvement = 0
+                else:
+                    epochs_without_improvement += 1
+                    if epochs_without_improvement >= early_stopping_patience:
+                        break
+        if best_state is not None:
+            tuner.prompt_learner.load_state_dict(best_state)
+            with torch.no_grad():
+                support_logits = tuner(support_features)
+                final_loss = float(F.cross_entropy(support_logits, label_tensor).detach().cpu().item())
+                final_pseudo_acc = float((support_logits.argmax(dim=1) == label_tensor).float().mean().item())
     else:
-        curves.append({"epoch": 0.0, "loss": float("nan"), "pseudo_train_acc": float("nan")})
+        val_acc, val_f1 = eval_indices(val_idx, val_labels_local)
+        curves.append(
+            {
+                "epoch": 0.0,
+                "loss": float("nan"),
+                "pseudo_train_acc": float("nan"),
+                "val_accuracy": val_acc,
+                "val_macro_f1": val_f1,
+            }
+        )
 
-    test_labels_local = labels_to_local(test_idx, true_labels, task_classnames)
     with torch.no_grad():
         test_logits = tuner(node_embeddings[test_idx])
     test_acc, test_f1 = evaluate_logits(test_logits, test_labels_local, len(task_class_ids))
 
     curve_path = ""
     if record_curve and curves:
-        curve_path = str(figures_dir / f"training_curve_seed{seed}_task{task_id}.png")
+        figure_name = curve_name or f"training_curve_seed{seed}_task{task_id}"
+        curve_path = str(figures_dir / f"{figure_name}.png")
         save_training_curve(curves, Path(curve_path), seed, task_id)
 
     return {
@@ -462,11 +524,16 @@ def run_single_task(
         "support_size": len(support_ids),
         "prompt_lr": prompt_lr,
         "epochs": epochs,
+        "epochs_ran": epochs_ran,
+        "best_epoch": best_epoch,
+        "best_val_accuracy": best_val_accuracy if np.isfinite(best_val_accuracy) else float("nan"),
+        "early_stopping_patience": early_stopping_patience,
         "final_pseudo_train_loss": final_loss,
         "final_pseudo_train_acc": final_pseudo_acc,
         "test_accuracy": test_acc,
         "test_macro_f1": test_f1,
         "curve_path": curve_path,
+        "curve_rows": curves if record_curve else [],
     }
 
 
@@ -475,6 +542,7 @@ def save_training_curve(curves: list[dict[str, float]], path: Path, seed: int, t
     epochs = [int(row["epoch"]) for row in curves]
     losses = [row["loss"] for row in curves]
     pseudo_acc = [row["pseudo_train_acc"] for row in curves]
+    val_acc = [row.get("val_accuracy", float("nan")) for row in curves]
 
     fig, ax1 = plt.subplots(figsize=(7, 4))
     ax1.plot(epochs, losses, color="#1f77b4", label="Pseudo-train loss")
@@ -483,12 +551,16 @@ def save_training_curve(curves: list[dict[str, float]], path: Path, seed: int, t
     ax1.tick_params(axis="y", labelcolor="#1f77b4")
 
     ax2 = ax1.twinx()
-    ax2.plot(epochs, pseudo_acc, color="#d62728", label="Pseudo-train accuracy")
-    ax2.set_ylabel("Pseudo accuracy", color="#d62728")
+    ax2.plot(epochs, pseudo_acc, color="#d62728", label="Pseudo-train acc")
+    ax2.plot(epochs, val_acc, color="#2ca02c", linestyle="--", label="Val acc")
+    ax2.set_ylabel("Accuracy", color="#d62728")
     ax2.tick_params(axis="y", labelcolor="#d62728")
     ax2.set_ylim(0.0, 1.02)
 
     fig.suptitle(f"Prompt tuning curve, seed {seed}, task {task_id}")
+    lines_1, labels_1 = ax1.get_legend_handles_labels()
+    lines_2, labels_2 = ax2.get_legend_handles_labels()
+    ax2.legend(lines_1 + lines_2, labels_1 + labels_2, loc="best")
     fig.tight_layout()
     fig.savefig(path, dpi=160)
     plt.close(fig)
@@ -531,12 +603,14 @@ def run_hparam_trial(
                 seed=args.hparam_trial_seed,
                 task_id=task_id,
                 task_class_ids=list(map(int, task_class_ids)),
+                val_idx=split.get("val_idx", [None] * len(split["task_list"]))[task_id],
                 test_idx=split["test_idx"][task_id],
                 device=device,
                 epochs=args.trial_epochs,
                 prompt_lr=lr,
                 record_curve=False,
                 figures_dir=figures_dir,
+                early_stopping_patience=getattr(args, "early_stopping_patience", 0),
             )
             task_rows.append(row)
             trial_rows.append(row)
@@ -606,6 +680,7 @@ def run_full_experiment(
         for task_id, task_class_ids in enumerate(task_list):
             setup_seed(args.random_seed + seed * 1000 + task_id)
             task_class_ids = list(map(int, task_class_ids))
+            val_idx = split.get("val_idx", [None] * len(split["task_list"]))[task_id]
             test_idx = split["test_idx"][task_id]
             task_classnames = [classnames[class_id] for class_id in task_class_ids]
             test_labels_local = labels_to_local(test_idx, true_labels, task_classnames)
@@ -640,12 +715,14 @@ def run_full_experiment(
                 seed=seed,
                 task_id=task_id,
                 task_class_ids=task_class_ids,
+                val_idx=val_idx,
                 test_idx=test_idx,
                 device=device,
                 epochs=args.epochs,
                 prompt_lr=prompt_lr,
                 record_curve=record_curve,
                 figures_dir=figures_dir,
+                early_stopping_patience=getattr(args, "early_stopping_patience", 0),
             )
             rows.append(row)
             print(
@@ -669,6 +746,10 @@ def write_results_csv(path: Path, rows: list[dict[str, Any]], zero_rows: list[di
             "available_counts",
             "prompt_lr",
             "epochs",
+            "epochs_ran",
+            "best_epoch",
+            "best_val_accuracy",
+            "early_stopping_patience",
             "zero_shot_accuracy",
             "zero_shot_macro_f1",
             "final_pseudo_train_loss",
@@ -691,6 +772,10 @@ def write_results_csv(path: Path, rows: list[dict[str, Any]], zero_rows: list[di
                     "available_counts": json.dumps(row["available_counts"], ensure_ascii=False),
                     "prompt_lr": row["prompt_lr"],
                     "epochs": row["epochs"],
+                    "epochs_ran": row.get("epochs_ran", row["epochs"]),
+                    "best_epoch": row.get("best_epoch", 0),
+                    "best_val_accuracy": row.get("best_val_accuracy", float("nan")),
+                    "early_stopping_patience": row.get("early_stopping_patience", 0),
                     "zero_shot_accuracy": zero["zero_shot_accuracy"],
                     "zero_shot_macro_f1": zero["zero_shot_macro_f1"],
                     "final_pseudo_train_loss": row["final_pseudo_train_loss"],
@@ -735,6 +820,7 @@ def summarize_results(
             "coop_n_ctx": args.coop_n_ctx,
             "prompt_lr_used": selected_lr,
             "epochs": args.epochs,
+            "early_stopping_patience": getattr(args, "early_stopping_patience", 0),
             "neigh_num": args.neigh_num,
             "context_length": args.context_length,
             "hparam_trial_lrs": args.hparam_trial_lrs if args.run_hparam_trial else [],
@@ -829,6 +915,7 @@ Report per-split means and final mean +/- std across five splits.
 | Prompt tokens | {hparams["coop_n_ctx"]} |
 | Prompt learning rate used | {hparams["prompt_lr_used"]} |
 | Epochs | {hparams["epochs"]} |
+| Early stopping patience | {hparams.get("early_stopping_patience", 0)} |
 | Neighbor texts per support node | {hparams["neigh_num"]} |
 | Context length | {hparams["context_length"]} |
 | Trial learning rates | {hparams["hparam_trial_lrs"]} |

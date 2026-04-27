@@ -1,0 +1,10 @@
+feature,pearson_corr_with_accuracy_delta
+support_size,0.2650277043646744
+final_pseudo_train_acc,0.061873825478147126
+min_sample_count,0.26202314612921623
+mean_sample_count,0.2650277043646743
+sample_count_cv,-0.34944301352854795
+classes_below_200,-0.01850430208101618
+min_available_count,0.2462440778464693
+mean_task_pseudo_confidence,0.4557330934339647
+zero_shot_accuracy,0.062027558430180416
