@@ -538,31 +538,60 @@ def run_single_task(
 
 
 def save_training_curve(curves: list[dict[str, float]], path: Path, seed: int, task_id: int) -> None:
+    import seaborn as sns
+
     path.parent.mkdir(parents=True, exist_ok=True)
     epochs = [int(row["epoch"]) for row in curves]
     losses = [row["loss"] for row in curves]
     pseudo_acc = [row["pseudo_train_acc"] for row in curves]
     val_acc = [row.get("val_accuracy", float("nan")) for row in curves]
 
-    fig, ax1 = plt.subplots(figsize=(7, 4))
-    ax1.plot(epochs, losses, color="#1f77b4", label="Pseudo-train loss")
-    ax1.set_xlabel("Epoch")
-    ax1.set_ylabel("Loss", color="#1f77b4")
-    ax1.tick_params(axis="y", labelcolor="#1f77b4")
+    sns.set_theme(style="white", context="talk")
+    fig, ax1 = plt.subplots(figsize=(11, 6))
+    sns.lineplot(
+        x=epochs,
+        y=losses,
+        ax=ax1,
+        color="#77C0FD",
+        linewidth=3.0,
+        label="Pseudo-train loss",
+    )
+    ax1.set_xlabel("Epoch", fontsize=20, fontweight="bold", labelpad=10)
+    ax1.set_ylabel("Loss", color="#77C0FD", fontsize=20, fontweight="bold", labelpad=10)
+    ax1.tick_params(axis="y", labelcolor="#77C0FD", labelsize=16)
+    ax1.tick_params(axis="x", labelsize=16)
+    ax1.grid(False)
 
     ax2 = ax1.twinx()
-    ax2.plot(epochs, pseudo_acc, color="#d62728", label="Pseudo-train acc")
-    ax2.plot(epochs, val_acc, color="#2ca02c", linestyle="--", label="Val acc")
-    ax2.set_ylabel("Accuracy", color="#d62728")
-    ax2.tick_params(axis="y", labelcolor="#d62728")
+    sns.lineplot(
+        x=epochs,
+        y=pseudo_acc,
+        ax=ax2,
+        color="#F34D37",
+        linewidth=3.0,
+        label="Pseudo-train acc",
+    )
+    sns.lineplot(
+        x=epochs,
+        y=val_acc,
+        ax=ax2,
+        color="#5BCFAE",
+        linewidth=3.0,
+        linestyle="--",
+        label="Val acc",
+    )
+    ax2.set_ylabel("Accuracy", color="#F34D37", fontsize=20, fontweight="bold", labelpad=10)
+    ax2.tick_params(axis="y", labelcolor="#F34D37", labelsize=16)
     ax2.set_ylim(0.0, 1.02)
+    ax2.grid(False)
 
-    fig.suptitle(f"Prompt tuning curve, seed {seed}, task {task_id}")
     lines_1, labels_1 = ax1.get_legend_handles_labels()
     lines_2, labels_2 = ax2.get_legend_handles_labels()
-    ax2.legend(lines_1 + lines_2, labels_1 + labels_2, loc="best")
+    ax1.get_legend().remove()
+    ax2.get_legend().remove()
+    ax2.legend(lines_1 + lines_2, labels_1 + labels_2, loc="best", fontsize=16, frameon=True)
     fig.tight_layout()
-    fig.savefig(path, dpi=160)
+    fig.savefig(path, dpi=220, bbox_inches="tight")
     plt.close(fig)
 
 

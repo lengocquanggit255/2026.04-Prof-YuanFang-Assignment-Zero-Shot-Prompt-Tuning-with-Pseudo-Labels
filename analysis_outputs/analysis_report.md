@@ -76,7 +76,10 @@ One-at-a-time sensitivity keeps all other parameters at baseline.
 | Config | Varied param | Value | Pseudo-tuned acc (%) | Delta vs baseline (%) |
 | --- | --- | ---: | ---: | ---: |
 | baseline | baseline | `baseline` | 64.75 | +0.00 |
+| prompt_lr_0_0005 | prompt_lr | `0.0005` | 65.46 | +0.70 |
 | prompt_lr_0_001 | prompt_lr | `0.001` | 65.36 | +0.61 |
+| prompt_lr_0_002 | prompt_lr | `0.002` | 65.41 | +0.65 |
+| prompt_lr_0_005 | prompt_lr | `0.005` | 64.94 | +0.19 |
 | epochs_10 | epochs | `10` | 64.69 | -0.06 |
 | epochs_30 | epochs | `30` | 64.85 | +0.10 |
 | samples_per_class_50 | samples_per_class | `50` | 65.17 | +0.42 |
@@ -86,7 +89,7 @@ One-at-a-time sensitivity keeps all other parameters at baseline.
 | neigh_num_1 | neigh_num | `1` | 65.03 | +0.28 |
 | neigh_num_5 | neigh_num | `5` | 64.91 | +0.15 |
 
-Baseline sensitivity accuracy is `64.75%`. Best sensitivity config is `prompt_lr_0_001` with `65.36%`.
+Baseline sensitivity accuracy is `64.75%`. Best sensitivity config is `prompt_lr_0_0005` with `65.46%`.
 
 Sensitivity figures:
 

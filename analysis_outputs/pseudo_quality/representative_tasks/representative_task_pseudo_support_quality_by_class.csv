@@ -1,0 +1,21 @@
+category,seed,task_id,class_id,class_name,available_pseudo_nodes,sampled_support_nodes,labeled_support_nodes,correct_pseudo_on_labeled_support,precision_on_labeled_support,mean_confidence_support
+strong_improve,1,3,5,"artificial intelligence, machine learning, case-based",997,200,142,40,0.28169014084507044,0.8691358336806297
+strong_improve,1,3,3,"artificial intelligence, games and search",3,3,1,0,0.0,0.6244585514068604
+strong_improve,1,3,33,"databases, temporal",111,111,62,10,0.16129032258064516,0.8062708318770468
+strong_improve,1,3,45,"human computer interaction, graphics and virtual reality",414,200,147,44,0.29931972789115646,0.7746304875612259
+strong_improve,1,3,36,"encryption and compression, security",161,161,127,0,0.0,0.8627583910219417
+mild_improve,8,1,57,"operating systems, distributed",446,200,135,31,0.22962962962962963,0.7133799770474434
+mild_improve,8,1,61,"programming, compiler design",425,200,126,55,0.4365079365079365,0.7798738940060139
+mild_improve,8,1,40,"hardware and architecture, logic design",183,183,128,21,0.1640625,0.7655279765037891
+mild_improve,8,1,23,"data structures  algorithms and theory, parallel",1037,200,107,39,0.3644859813084112,0.8948089754581452
+mild_improve,8,1,55,"networking, routing",1524,200,127,25,0.1968503937007874,0.920774580091238
+mild_decline,1,7,54,"networking, protocols",251,200,143,10,0.06993006993006994,0.8091500997543335
+mild_decline,1,7,51,"information retrieval, filtering",169,169,123,0,0.0,0.5922268383954403
+mild_decline,1,7,34,"encryption and compression, compression",212,200,154,23,0.14935064935064934,0.8002605049312115
+mild_decline,1,7,40,"hardware and architecture, logic design",183,183,128,21,0.1640625,0.7655279765037891
+mild_decline,1,7,41,"hardware and architecture, memory structures",868,200,142,16,0.11267605633802817,0.8466350823640824
+strong_decline,4,10,34,"encryption and compression, compression",212,200,151,24,0.15894039735099338,0.7923057429492474
+strong_decline,4,10,33,"databases, temporal",111,111,62,10,0.16129032258064516,0.8062708318770468
+strong_decline,4,10,14,"artificial intelligence, robotics",3,3,2,1,0.5,0.2929258247216542
+strong_decline,4,10,3,"artificial intelligence, games and search",3,3,1,0,0.0,0.6244585514068604
+strong_decline,4,10,50,"information retrieval, extraction",302,200,153,10,0.06535947712418301,0.7211688305437565

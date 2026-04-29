@@ -79,6 +79,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--run-pseudo-quality", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--run-significance", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--run-top-prompt-lr001", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--run-task-gain-heatmaps", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--run-coop-n-ctx-figure", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--run-samples-per-class-figure", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--run-neigh-num-figure", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--run-prompt-lr-figure", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--curve-source-results", type=Path, default=Path("outputs/results_by_task.csv"))
     parser.add_argument("--curve-prompt", type=str, default="a ")
     parser.add_argument("--curve-prompt-lr", type=float, default=0.01)
@@ -748,6 +753,407 @@ def write_sensitivity_figures(output_dir: Path, rows: list[dict[str, Any]]) -> N
     fig.tight_layout()
     fig.savefig(figures_dir / "sensitivity_delta_vs_baseline.png", dpi=160)
     plt.close(fig)
+
+
+def run_coop_n_ctx_figure(args: argparse.Namespace) -> str:
+    import seaborn as sns
+
+    summary_rows = rows_from_summary_csv(args.output_dir / "sensitivity_summary.csv")
+    by_ctx: dict[int, dict[str, Any]] = {}
+    for row in summary_rows:
+        if row["config_id"] == "baseline" or row.get("varied_param") == "coop_n_ctx":
+            by_ctx[int(row["coop_n_ctx"])] = row
+
+    for ctx in [2, 4, 8, 16]:
+        if ctx in by_ctx:
+            continue
+        config_id = "baseline" if ctx == 4 else f"coop_n_ctx_{ctx}"
+        summary_path = args.output_dir / "sensitivity" / config_id / "results_summary.json"
+        if not summary_path.exists():
+            continue
+        with summary_path.open("r", encoding="utf-8") as handle:
+            summary = json.load(handle)
+        final = summary["final"]
+        by_ctx[ctx] = {
+            "coop_n_ctx": ctx,
+            "pseudo_tuned_accuracy_mean": final["pseudo_tuned_accuracy_mean"],
+            "pseudo_tuned_accuracy_std": final["pseudo_tuned_accuracy_std"],
+        }
+
+    missing = [ctx for ctx in [2, 4, 8, 16] if ctx not in by_ctx]
+    if missing:
+        raise FileNotFoundError(
+            "Missing coop_n_ctx results in sensitivity_summary.csv and sensitivity result folders: "
+            f"{missing}. Run sensitivity for these ctx values first."
+        )
+
+    plot_rows = [
+        {
+            "coop_n_ctx": ctx,
+            "pseudo_tuned_accuracy": 100.0 * by_ctx[ctx]["pseudo_tuned_accuracy_mean"],
+            "std": 100.0 * by_ctx[ctx]["pseudo_tuned_accuracy_std"],
+        }
+        for ctx in [2, 4, 8, 16]
+    ]
+    figures_dir = args.output_dir / "figures"
+    figures_dir.mkdir(parents=True, exist_ok=True)
+
+    sns.set_theme(style="whitegrid", context="talk")
+    fig, ax = plt.subplots(figsize=(10, 6))
+    plot_data = {
+        "coop_n_ctx": [row["coop_n_ctx"] for row in plot_rows],
+        "pseudo_tuned_accuracy": [row["pseudo_tuned_accuracy"] for row in plot_rows],
+    }
+    sns.lineplot(
+        data=plot_data,
+        x="coop_n_ctx",
+        y="pseudo_tuned_accuracy",
+        marker="o",
+        markersize=12,
+        linewidth=3.5,
+        color="#F34D37",
+        ax=ax,
+    )
+    ax.errorbar(
+        [row["coop_n_ctx"] for row in plot_rows],
+        [row["pseudo_tuned_accuracy"] for row in plot_rows],
+        yerr=[row["std"] for row in plot_rows],
+        fmt="none",
+        ecolor="#F34D37",
+        elinewidth=2.5,
+        capsize=7,
+        alpha=0.8,
+    )
+    ax.set_xlabel("Number of context tokens", fontsize=20, fontweight="bold", labelpad=12)
+    ax.set_ylabel("Pseudo-tuned Accuracy (%)", fontsize=20, fontweight="bold", labelpad=12)
+    ax.set_xticks([2, 4, 8, 16])
+    ax.tick_params(axis="both", labelsize=16)
+    for row in plot_rows:
+        ax.annotate(
+            f"{row['pseudo_tuned_accuracy']:.2f}",
+            (row["coop_n_ctx"], row["pseudo_tuned_accuracy"]),
+            textcoords="offset points",
+            xytext=(0, 14),
+            ha="center",
+            fontsize=15,
+            fontweight="bold",
+        )
+    fig.tight_layout()
+    png_path = figures_dir / "coop_n_ctx_accuracy_line.png"
+    svg_path = figures_dir / "coop_n_ctx_accuracy_line.svg"
+    fig.savefig(png_path, dpi=220)
+    fig.savefig(svg_path)
+    plt.close(fig)
+    return str(png_path)
+
+
+def run_samples_per_class_figure(args: argparse.Namespace) -> str:
+    import seaborn as sns
+
+    summary_rows = rows_from_summary_csv(args.output_dir / "sensitivity_summary.csv")
+    by_samples: dict[int, dict[str, Any]] = {}
+    for row in summary_rows:
+        if row["config_id"] == "baseline" or row.get("varied_param") == "samples_per_class":
+            by_samples[int(row["samples_per_class"])] = row
+
+    sample_values = [10, 50, 100, 200, 300]
+    missing = [value for value in sample_values if value not in by_samples]
+    if missing:
+        raise FileNotFoundError(
+            "Missing samples_per_class results in sensitivity_summary.csv: "
+            f"{missing}. Run sensitivity for these sample values first."
+        )
+
+    plot_rows = [
+        {
+            "samples_per_class": value,
+            "pseudo_tuned_accuracy": 100.0 * by_samples[value]["pseudo_tuned_accuracy_mean"],
+            "std": 100.0 * by_samples[value]["pseudo_tuned_accuracy_std"],
+        }
+        for value in sample_values
+    ]
+    figures_dir = args.output_dir / "figures"
+    figures_dir.mkdir(parents=True, exist_ok=True)
+
+    sns.set_theme(style="whitegrid", context="talk")
+    fig, ax = plt.subplots(figsize=(11, 6))
+    plot_data = {
+        "samples_per_class": [row["samples_per_class"] for row in plot_rows],
+        "pseudo_tuned_accuracy": [row["pseudo_tuned_accuracy"] for row in plot_rows],
+    }
+    sns.lineplot(
+        data=plot_data,
+        x="samples_per_class",
+        y="pseudo_tuned_accuracy",
+        marker="o",
+        markersize=12,
+        linewidth=3.5,
+        color="#77C0FD",
+        ax=ax,
+    )
+    ax.errorbar(
+        [row["samples_per_class"] for row in plot_rows],
+        [row["pseudo_tuned_accuracy"] for row in plot_rows],
+        yerr=[row["std"] for row in plot_rows],
+        fmt="none",
+        ecolor="#77C0FD",
+        elinewidth=2.5,
+        capsize=7,
+        alpha=0.85,
+    )
+    ax.set_xlabel("Samples per Class", fontsize=20, fontweight="bold", labelpad=12)
+    ax.set_ylabel("Pseudo-tuned Accuracy (%)", fontsize=20, fontweight="bold", labelpad=12)
+    ax.set_xticks(sample_values)
+    ax.tick_params(axis="both", labelsize=16)
+    for row in plot_rows:
+        ax.annotate(
+            f"{row['pseudo_tuned_accuracy']:.2f}",
+            (row["samples_per_class"], row["pseudo_tuned_accuracy"]),
+            textcoords="offset points",
+            xytext=(0, 14),
+            ha="center",
+            fontsize=15,
+            fontweight="bold",
+        )
+    fig.tight_layout()
+    png_path = figures_dir / "samples_per_class_accuracy_line.png"
+    svg_path = figures_dir / "samples_per_class_accuracy_line.svg"
+    fig.savefig(png_path, dpi=220)
+    fig.savefig(svg_path)
+    plt.close(fig)
+    return str(png_path)
+
+
+def run_neigh_num_figure(args: argparse.Namespace) -> str:
+    import seaborn as sns
+
+    summary_rows = rows_from_summary_csv(args.output_dir / "sensitivity_summary.csv")
+    by_neigh: dict[int, dict[str, Any]] = {}
+    for row in summary_rows:
+        if row["config_id"] == "baseline" or row.get("varied_param") == "neigh_num":
+            by_neigh[int(row["neigh_num"])] = row
+
+    neigh_values = [1, 3, 5, 7]
+    for value in neigh_values:
+        if value in by_neigh:
+            continue
+        config_id = "baseline" if value == 3 else f"neigh_num_{value}"
+        summary_path = args.output_dir / "sensitivity" / config_id / "results_summary.json"
+        if not summary_path.exists():
+            continue
+        with summary_path.open("r", encoding="utf-8") as handle:
+            summary = json.load(handle)
+        final = summary["final"]
+        by_neigh[value] = {
+            "neigh_num": value,
+            "pseudo_tuned_accuracy_mean": final["pseudo_tuned_accuracy_mean"],
+            "pseudo_tuned_accuracy_std": final["pseudo_tuned_accuracy_std"],
+        }
+
+    missing = [value for value in neigh_values if value not in by_neigh]
+    if missing:
+        raise FileNotFoundError(
+            "Missing neigh_num results in sensitivity_summary.csv and sensitivity result folders: "
+            f"{missing}. Run sensitivity for these neighbor values first."
+        )
+
+    plot_rows = [
+        {
+            "neigh_num": value,
+            "pseudo_tuned_accuracy": 100.0 * by_neigh[value]["pseudo_tuned_accuracy_mean"],
+            "std": 100.0 * by_neigh[value]["pseudo_tuned_accuracy_std"],
+        }
+        for value in neigh_values
+    ]
+    figures_dir = args.output_dir / "figures"
+    figures_dir.mkdir(parents=True, exist_ok=True)
+
+    sns.set_theme(style="whitegrid", context="talk")
+    fig, ax = plt.subplots(figsize=(10, 6))
+    plot_data = {
+        "neigh_num": [row["neigh_num"] for row in plot_rows],
+        "pseudo_tuned_accuracy": [row["pseudo_tuned_accuracy"] for row in plot_rows],
+    }
+    sns.lineplot(
+        data=plot_data,
+        x="neigh_num",
+        y="pseudo_tuned_accuracy",
+        marker="o",
+        markersize=12,
+        linewidth=3.5,
+        color="#F34D37",
+        ax=ax,
+    )
+    ax.errorbar(
+        [row["neigh_num"] for row in plot_rows],
+        [row["pseudo_tuned_accuracy"] for row in plot_rows],
+        yerr=[row["std"] for row in plot_rows],
+        fmt="none",
+        ecolor="#F34D37",
+        elinewidth=2.5,
+        capsize=7,
+        alpha=0.85,
+    )
+    ax.set_xlabel("Number of neighbors per Support Node", fontsize=20, fontweight="bold", labelpad=12)
+    ax.set_ylabel("Pseudo-tuned Accuracy (%)", fontsize=20, fontweight="bold", labelpad=12)
+    ax.set_xticks(neigh_values)
+    ax.tick_params(axis="both", labelsize=16)
+    for row in plot_rows:
+        ax.annotate(
+            f"{row['pseudo_tuned_accuracy']:.2f}",
+            (row["neigh_num"], row["pseudo_tuned_accuracy"]),
+            textcoords="offset points",
+            xytext=(0, 14),
+            ha="center",
+            fontsize=15,
+            fontweight="bold",
+        )
+    fig.tight_layout()
+    png_path = figures_dir / "neigh_num_accuracy_line.png"
+    svg_path = figures_dir / "neigh_num_accuracy_line.svg"
+    fig.savefig(png_path, dpi=220)
+    fig.savefig(svg_path)
+    plt.close(fig)
+    return str(png_path)
+
+
+def run_prompt_lr_figure(args: argparse.Namespace) -> str:
+    import seaborn as sns
+
+    summary_rows = rows_from_summary_csv(args.output_dir / "sensitivity_summary.csv")
+    by_lr: dict[float, dict[str, Any]] = {}
+    for row in summary_rows:
+        if row["config_id"] == "baseline" or row.get("varied_param") == "prompt_lr":
+            by_lr[float(row["prompt_lr"])] = row
+
+    lr_values = [0.0005, 0.001, 0.002, 0.005, 0.01]
+    missing = [value for value in lr_values if value not in by_lr]
+    if missing:
+        raise FileNotFoundError(
+            "Missing prompt_lr results in sensitivity_summary.csv: "
+            f"{missing}. Run sensitivity for these learning rates first."
+        )
+
+    plot_rows = [
+        {
+            "prompt_lr": value,
+            "label": f"{value:g}",
+            "pseudo_tuned_accuracy": 100.0 * by_lr[value]["pseudo_tuned_accuracy_mean"],
+            "std": 100.0 * by_lr[value]["pseudo_tuned_accuracy_std"],
+        }
+        for value in lr_values
+    ]
+    figures_dir = args.output_dir / "figures"
+    figures_dir.mkdir(parents=True, exist_ok=True)
+
+    sns.set_theme(style="whitegrid", context="talk")
+    fig, ax = plt.subplots(figsize=(13, 6.5))
+    plot_data = {
+        "prompt_lr": [row["prompt_lr"] for row in plot_rows],
+        "pseudo_tuned_accuracy": [row["pseudo_tuned_accuracy"] for row in plot_rows],
+    }
+    sns.lineplot(
+        data=plot_data,
+        x="prompt_lr",
+        y="pseudo_tuned_accuracy",
+        marker="o",
+        markersize=12,
+        linewidth=3.5,
+        color="#77C0FD",
+        ax=ax,
+    )
+    ax.errorbar(
+        [row["prompt_lr"] for row in plot_rows],
+        [row["pseudo_tuned_accuracy"] for row in plot_rows],
+        yerr=[row["std"] for row in plot_rows],
+        fmt="none",
+        ecolor="#77C0FD",
+        elinewidth=2.5,
+        capsize=7,
+        alpha=0.85,
+    )
+    ax.set_xlabel("Prompt Learning Rate", fontsize=20, fontweight="bold", labelpad=12)
+    ax.set_ylabel("Pseudo-tuned Accuracy (%)", fontsize=20, fontweight="bold", labelpad=12)
+    ax.set_xscale("log")
+    ax.set_xlim(min(lr_values) / 1.25, max(lr_values) * 1.25)
+    ax.set_xticks(lr_values)
+    ax.set_xticklabels([row["label"] for row in plot_rows])
+    ax.tick_params(axis="both", labelsize=16)
+    for row in plot_rows:
+        ax.annotate(
+            f"{row['pseudo_tuned_accuracy']:.2f}",
+            (row["prompt_lr"], row["pseudo_tuned_accuracy"]),
+            textcoords="offset points",
+            xytext=(0, 14),
+            ha="center",
+            fontsize=15,
+            fontweight="bold",
+        )
+    fig.tight_layout()
+    png_path = figures_dir / "prompt_lr_accuracy_line.png"
+    svg_path = figures_dir / "prompt_lr_accuracy_line.svg"
+    fig.savefig(png_path, dpi=220)
+    fig.savefig(svg_path)
+    plt.close(fig)
+    return str(png_path)
+
+
+def run_task_gain_heatmaps(args: argparse.Namespace) -> dict[str, str]:
+    import seaborn as sns
+    from matplotlib.colors import LinearSegmentedColormap
+
+    rows = read_csv_rows(args.baseline_results)
+    seeds = sorted({int(row["seed"]) for row in rows})
+    task_ids = sorted({int(row["task_id"]) for row in rows})
+    acc_matrix = np.full((len(seeds), len(task_ids)), np.nan, dtype=float)
+    f1_matrix = np.full_like(acc_matrix, np.nan)
+    seed_to_row = {seed: idx for idx, seed in enumerate(seeds)}
+    task_to_col = {task_id: idx for idx, task_id in enumerate(task_ids)}
+
+    for row in rows:
+        r = seed_to_row[int(row["seed"])]
+        c = task_to_col[int(row["task_id"])]
+        acc_matrix[r, c] = 100.0 * (float(row["test_accuracy"]) - float(row["zero_shot_accuracy"]))
+        f1_matrix[r, c] = 100.0 * (float(row["test_macro_f1"]) - float(row["zero_shot_macro_f1"]))
+
+    output_dir = args.output_dir / "figures"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    def save_heatmap(matrix: np.ndarray, color: str, stem: str) -> str:
+        max_abs = float(np.nanmax(np.abs(matrix)))
+        cmap = LinearSegmentedColormap.from_list(stem, ["#ffffff", color])
+        fig, ax = plt.subplots(figsize=(18, 7))
+        sns.heatmap(
+            matrix,
+            ax=ax,
+            cmap=cmap,
+            vmin=-max_abs,
+            vmax=max_abs,
+            annot=True,
+            fmt="+.1f",
+            linewidths=1.0,
+            linecolor="white",
+            cbar_kws={"label": "Gain (percentage points)"},
+            annot_kws={"fontsize": 14, "fontweight": "bold"},
+        )
+        ax.set_xlabel("Task ID", fontsize=20, fontweight="bold", labelpad=12)
+        ax.set_ylabel("Seed", fontsize=20, fontweight="bold", labelpad=12)
+        ax.set_xticklabels([str(task_id) for task_id in task_ids], fontsize=15, rotation=0)
+        ax.set_yticklabels([str(seed) for seed in seeds], fontsize=15, rotation=0)
+        ax.collections[0].colorbar.ax.tick_params(labelsize=14)
+        ax.collections[0].colorbar.set_label("Gain (percentage points)", fontsize=16, fontweight="bold")
+        fig.tight_layout()
+        png_path = output_dir / f"{stem}.png"
+        svg_path = output_dir / f"{stem}.svg"
+        fig.savefig(png_path, dpi=220)
+        fig.savefig(svg_path)
+        plt.close(fig)
+        return str(png_path)
+
+    return {
+        "accuracy_gain_heatmap": save_heatmap(acc_matrix, "#F34D37", "task_accuracy_gain_heatmap"),
+        "macro_f1_gain_heatmap": save_heatmap(f1_matrix, "#77C0FD", "task_macro_f1_gain_heatmap"),
+    }
 
 
 def select_representative_task_rows(task_rows: list[dict[str, str]]) -> list[dict[str, Any]]:
@@ -1597,6 +2003,26 @@ def main() -> None:
     else:
         top_prompt_lr001_rows = rows_from_summary_csv(args.output_dir / "top_prompt_lr001_summary.csv")
 
+    heatmap_paths: dict[str, str] = {}
+    if args.run_task_gain_heatmaps:
+        heatmap_paths = run_task_gain_heatmaps(args)
+
+    coop_n_ctx_figure_path = ""
+    if args.run_coop_n_ctx_figure:
+        coop_n_ctx_figure_path = run_coop_n_ctx_figure(args)
+
+    samples_per_class_figure_path = ""
+    if args.run_samples_per_class_figure:
+        samples_per_class_figure_path = run_samples_per_class_figure(args)
+
+    neigh_num_figure_path = ""
+    if args.run_neigh_num_figure:
+        neigh_num_figure_path = run_neigh_num_figure(args)
+
+    prompt_lr_figure_path = ""
+    if args.run_prompt_lr_figure:
+        prompt_lr_figure_path = run_prompt_lr_figure(args)
+
     write_analysis_report(
         args.output_dir / "analysis_report.md",
         prompt_rows,
@@ -1630,6 +2056,16 @@ def main() -> None:
             f"{best_top_prompt['prompt_id']} "
             f"{100 * best_top_prompt['pseudo_tuned_accuracy_mean']:.2f}%"
         )
+    for label, path in heatmap_paths.items():
+        print(f"{label}: {path}")
+    if coop_n_ctx_figure_path:
+        print(f"coop_n_ctx_figure: {coop_n_ctx_figure_path}")
+    if samples_per_class_figure_path:
+        print(f"samples_per_class_figure: {samples_per_class_figure_path}")
+    if neigh_num_figure_path:
+        print(f"neigh_num_figure: {neigh_num_figure_path}")
+    if prompt_lr_figure_path:
+        print(f"prompt_lr_figure: {prompt_lr_figure_path}")
 
 
 if __name__ == "__main__":
