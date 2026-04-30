@@ -33,7 +33,7 @@ import torch.nn.functional as F
 from sklearn import preprocessing
 from sklearn.metrics import accuracy_score, f1_score
 
-from analyze_input_data import build_neighbors, load_cora, load_splits
+from src.analyze_input_data import build_neighbors, load_cora, load_splits
 
 
 PROMPT_TEMPLATES: dict[str, str] = {

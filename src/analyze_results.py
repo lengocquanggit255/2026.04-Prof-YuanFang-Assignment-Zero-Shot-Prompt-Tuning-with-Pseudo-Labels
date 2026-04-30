@@ -33,7 +33,7 @@ try:
 except Exception:  # pragma: no cover
     scipy_stats = None
 
-from analyze_input_data import load_cora, load_splits
+from src.analyze_input_data import load_cora, load_splits
 
 
 def parse_args() -> argparse.Namespace:
